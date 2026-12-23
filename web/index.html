@@ -1,0 +1,240 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Acme HR &amp; IT Helpdesk</title>
+<style>
+  :root {
+    color-scheme: light dark;
+    --bg: light-dark(#f5f6f4, #151816);
+    --surface: light-dark(#ffffff, #1e2220);
+    --line: light-dark(#dde1dc, #333936);
+    --text: light-dark(#1d2420, #e8ece9);
+    --muted: light-dark(#5d6861, #9aa59e);
+    --accent: light-dark(#17614a, #6cc7a5);
+    --on-accent: light-dark(#ffffff, #10201a);
+    --mine: light-dark(#e2eee9, #24372f);
+    --stop: light-dark(#a3361f, #f0937d);
+    --stop-bg: light-dark(#fbeae6, #3a231d);
+  }
+  * { box-sizing: border-box; }
+  body {
+    margin: 0; height: 100dvh; display: grid; grid-template-rows: auto 1fr;
+    background: var(--bg); color: var(--text); font: 16px/1.5 system-ui, sans-serif;
+  }
+  header {
+    display: flex; flex-wrap: wrap; gap: 8px 24px; align-items: center; justify-content: space-between;
+    padding: 12px 24px; background: var(--surface); border-bottom: 1px solid var(--line);
+  }
+  h1 { font-size: 1.1rem; margin: 0; }
+  h2 { font-size: .95rem; margin: 0 0 12px; }
+  label { color: var(--muted); font-size: .9rem; }
+  select, button, input { font: inherit; color: inherit; }
+  select { padding: 6px 8px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); max-width: 100%; }
+  main { display: grid; grid-template-columns: minmax(0, 1fr) 380px; min-height: 0; }
+  .chat { display: grid; grid-template-rows: 1fr auto; min-height: 0; }
+  #log { overflow-y: auto; padding: 24px; display: flex; flex-direction: column; gap: 12px; }
+  .msg { max-width: 68ch; padding: 10px 14px; border-radius: 12px; white-space: pre-wrap; overflow-wrap: anywhere; }
+  .me { align-self: flex-end; background: var(--mine); }
+  .bot { align-self: flex-start; background: var(--surface); border: 1px solid var(--line); }
+  .bot.stopped { background: var(--stop-bg); border-color: var(--stop); }
+  .msg small { display: block; color: var(--muted); }
+  .stopped small { color: var(--stop); font-weight: 600; }
+  .msg audio { display: block; margin-top: 8px; height: 36px; max-width: 100%; }
+  .cite { color: var(--accent); font-weight: 600; font-size: .85em; }
+  .examples { display: flex; flex-wrap: wrap; gap: 8px; }
+  .examples button { background: var(--surface); border: 1px solid var(--line); border-radius: 8px; padding: 6px 12px; text-align: left; cursor: pointer; }
+  form { display: flex; gap: 8px; padding: 16px 24px; background: var(--surface); border-top: 1px solid var(--line); }
+  form input { flex: 1; min-width: 0; padding: 10px 12px; border: 1px solid var(--line); border-radius: 8px; background: var(--bg); }
+  form button { padding: 10px 16px; border-radius: 8px; border: 1px solid var(--accent); cursor: pointer; white-space: nowrap; }
+  #send { background: var(--accent); color: var(--on-accent); }
+  #mic { background: transparent; color: var(--accent); }
+  #mic.recording { background: var(--stop); border-color: var(--stop); color: var(--bg); }
+  button:disabled { opacity: .5; cursor: default; }
+  :focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+  aside { border-left: 1px solid var(--line); overflow-y: auto; padding: 24px; font-size: .9rem; }
+  aside p { color: var(--muted); margin: 0 0 24px; }
+  details, .step { border-top: 1px solid var(--line); padding: 8px 0; }
+  summary { cursor: pointer; }
+  .panel { margin-bottom: 28px; }
+  code { font: .85em/1.5 ui-monospace, Consolas, monospace; display: block; white-space: pre-wrap; overflow-wrap: anywhere; color: var(--muted); }
+  @media (max-width: 860px) {
+    body { height: auto; min-height: 100dvh; }
+    main { grid-template-columns: minmax(0, 1fr); }
+    #log { min-height: 50dvh; padding: 16px; }
+    form { flex-wrap: wrap; padding: 12px 16px; position: sticky; bottom: 0; }
+    form input { flex-basis: 100%; }
+    form button { flex: 1; }
+    aside { border-left: 0; border-top: 1px solid var(--line); padding: 16px; }
+  }
+</style>
+</head>
+<body>
+<header>
+  <h1>Acme HR &amp; IT Helpdesk</h1>
+  <label>Signed in as <select id="user"></select></label>
+</header>
+<main>
+  <section class="chat" aria-label="Conversation">
+    <div id="log" aria-live="polite"></div>
+    <form id="form">
+      <input id="text" aria-label="Your question" placeholder="Ask about leave, payroll, laptops, access..." maxlength="1000" autocomplete="off">
+      <button id="mic" type="button">Speak</button>
+      <button id="send">Send</button>
+    </form>
+  </section>
+  <aside aria-label="How the last answer was made">
+    <div class="panel"><h2>Sources</h2><div id="sources"></div></div>
+    <div class="panel"><h2>What the agent did</h2><div id="trace"></div></div>
+  </aside>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+const EXAMPLES = [
+  "How many leave days does E102 have left?",
+  "Can I carry unused leave into next year?",
+  "My laptop was stolen. What do I do?",
+  "What is my PAN and phone number on file?",
+];
+const BLOCKED = {
+  prompt_injection: "Blocked: prompt injection",
+  prompt_leak: "Blocked: unsafe output",
+  off_topic: "Refused: not an HR or IT question",
+  guard_unavailable: "Stopped: safety check unavailable",
+};
+let session, recorder, busy = false;
+
+function el(tag, props = {}, ...children) {
+  const node = Object.assign(document.createElement(tag), props);
+  node.append(...children);
+  return node;
+}
+
+function add(kind, ...children) {
+  const node = el("div", { className: `msg ${kind}` }, ...children);
+  $("log").append(node);
+  node.scrollIntoView({ block: "end" });
+  return node;
+}
+
+// Style citations and **bold**. Everything is inserted as text, never as HTML.
+function formatted(text) {
+  return text.split(/(\[[A-Z]+-\d+\]|\*\*[^*\n]+\*\*)/).map((part) => {
+    if (/^\[[A-Z]+-\d+\]$/.test(part)) return el("span", { className: "cite", textContent: part });
+    if (/^\*\*.+\*\*$/.test(part)) return el("strong", { textContent: part.slice(2, -2) });
+    return part;
+  });
+}
+
+function showPanel(result) {
+  $("sources").replaceChildren(...(result?.sources.length
+    ? result.sources.map((s) => el("details", {},
+        el("summary", { textContent: `${s.ref}: ${s.policy}, ${s.heading}` }),
+        el("code", { textContent: `${s.file}, similarity ${s.score}\n${s.text}` })))
+    : [el("p", { textContent: result ? "No policy cited for this answer." : "Policy sections used in the answer appear here." })]));
+  $("trace").replaceChildren(...(result
+    ? result.trace.map((t) => el("div", { className: "step" }, el("strong", { textContent: t.step }),
+        el("code", { textContent: t.detail + (t.result ? `\n${t.result}` : "") })))
+    : [el("p", { textContent: "Guardrail checks and tool calls appear here." })]));
+}
+
+function reset() {
+  session = crypto.randomUUID();
+  $("log").replaceChildren();
+  showPanel(null);
+  add("bot", "Hi! Ask me about HR or IT policies, or your own records.");
+  $("log").append(el("div", { className: "examples" }, ...EXAMPLES.map((q) =>
+    el("button", { type: "button", textContent: q, onclick: () => ask(q) }))));
+}
+
+function setBusy(value) {
+  busy = value;
+  $("send").disabled = $("mic").disabled = $("user").disabled = value;
+}
+
+async function send(url, options, onResult) {
+  setBusy(true);
+  const waiting = add("bot", "Working on it...");
+  try {
+    const response = await fetch(url, { method: "POST", ...options });
+    const body = await response.json();
+    if (!response.ok) throw new Error(typeof body.detail === "string" ? body.detail : "That request wasn't valid.");
+    waiting.remove();
+    onResult(body);
+  } catch (error) {
+    waiting.remove();
+    add("bot stopped", error.message === "Failed to fetch" ? "Can't reach the server. Is it running?" : error.message);
+  } finally {
+    setBusy(false);
+    $("text").focus();
+  }
+}
+
+function showAnswer(result) {
+  const node = add(result.blocked ? "bot stopped" : "bot", ...formatted(result.answer));
+  if (result.blocked) node.prepend(el("small", { textContent: BLOCKED[result.blocked] ?? "Blocked" }));
+  if (result.audio) {
+    node.append(el("audio", { controls: true, autoplay: true, src: `data:audio/wav;base64,${result.audio}` }));
+  }
+  node.scrollIntoView({ block: "end" });
+  showPanel(result);
+}
+
+function ask(message) {
+  if (busy || !message.trim()) return;
+  $("text").value = "";
+  add("me", message);
+  send("/api/chat", {
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ user_id: $("user").value, session_id: session, message }),
+  }, showAnswer);
+}
+
+function askAloud(blob) {
+  const form = new FormData();
+  form.append("user_id", $("user").value);
+  form.append("session_id", session);
+  form.append("audio", blob, blob.type.includes("mp4") ? "question.mp4" : "question.webm");
+  send("/api/voice", { body: form }, (result) => {
+    add("me", el("small", { textContent: "You said" }), result.transcript);
+    showAnswer(result);
+  });
+}
+
+async function toggleMic() {
+  if (recorder?.state === "recording") return recorder.stop();
+  let stream;
+  try {
+    stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+  } catch {
+    return add("bot stopped", "I can't use the microphone. Allow it in the browser's site settings, then try again.");
+  }
+  const chunks = [];
+  recorder = new MediaRecorder(stream);
+  const limit = setTimeout(() => recorder.stop(), 60_000);
+  recorder.ondataavailable = (event) => chunks.push(event.data);
+  recorder.onstop = () => {
+    clearTimeout(limit);
+    stream.getTracks().forEach((track) => track.stop());
+    $("mic").classList.remove("recording");
+    $("mic").textContent = "Speak";
+    askAloud(new Blob(chunks, { type: recorder.mimeType }));
+  };
+  recorder.start();
+  $("mic").classList.add("recording");
+  $("mic").textContent = "Stop and send";
+}
+
+$("form").addEventListener("submit", (event) => { event.preventDefault(); ask($("text").value); });
+$("mic").addEventListener("click", toggleMic);
+$("user").addEventListener("change", reset);
+
+fetch("/api/users").then((r) => r.json()).then((users) => {
+  $("user").replaceChildren(...Object.entries(users).map(([id, name]) => el("option", { value: id, textContent: `${id}: ${name}` })));
+  $("user").value = "E102";
+  reset();
+});
+</script>
+</body>
+</html>

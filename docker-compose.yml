@@ -1,0 +1,57 @@
+services:
+  postgres:
+    image: postgres:17-alpine
+    environment:
+      POSTGRES_DB: helpdesk
+      POSTGRES_USER: helpdesk_admin
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-change-me-admin}
+      MCP_DB_PASSWORD: ${MCP_DB_PASSWORD:-change-me-mcp}
+    volumes:
+      - ./db:/docker-entrypoint-initdb.d:ro
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U helpdesk_admin -d helpdesk"]
+      interval: 3s
+      retries: 20
+
+  qdrant:
+    image: qdrant/qdrant:v1.21.0
+    volumes:
+      - qdrant:/qdrant/storage
+
+  mcp-server:
+    build: .
+    image: helpdesk-app
+    command: python -m helpdesk.mcp_server
+    environment:
+      MCP_DATABASE_URL: postgresql://helpdesk_mcp:${MCP_DB_PASSWORD:-change-me-mcp}@postgres:5432/helpdesk
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-change-me-token}
+    depends_on:
+      postgres:
+        condition: service_healthy
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8001/health')"]
+      interval: 5s
+      retries: 12
+
+  # Only the app is published, and only on this machine. It has no database credentials.
+  app:
+    build: .
+    image: helpdesk-app
+    environment:
+      GROQ_API_KEY: ${GROQ_API_KEY:?Set GROQ_API_KEY in .env}
+      MCP_AUTH_TOKEN: ${MCP_AUTH_TOKEN:-change-me-token}
+      AGENT_MODEL: ${AGENT_MODEL:-groq:openai/gpt-oss-120b}
+      AGENT_FALLBACK_MODEL: ${AGENT_FALLBACK_MODEL:-groq:qwen/qwen3.8-27b}
+      GUARD_MODEL: ${GUARD_MODEL:-groq:openai/gpt-oss-20b}
+    ports:
+      - "127.0.0.1:8000:8000"
+    depends_on:
+      mcp-server:
+        condition: service_healthy
+      qdrant:
+        condition: service_started
+
+volumes:
+  pgdata:
+  qdrant:
